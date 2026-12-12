@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // แก้ตรงนี้เป็น UID ของเจ้าของร้าน
+    function owner() { return request.auth != null && request.auth.uid == 'PUT_OWNER_UID_HERE'; }
+
+    match /settings/{id}  { allow read: if true; allow write: if owner(); }
+    match /discounts/{id} { allow read: if true; allow write: if owner(); }
+    match /shop/{id}      { allow read: if true; allow write: if owner(); }
+
+    match /meta/counter {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == 1;
+      allow update: if owner() || (request.resource.data.keys().hasOnly(['n'])
+                       && request.resource.data.n == resource.data.n + 1);
+    }
+
+    match /queue/{no} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['no','status','createdAt'])
+        && no == string(getAfter(/databases/$(database)/documents/meta/counter).data.n)
+        && string(request.resource.data.no) == no
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if owner();
+    }
+
+    match /orders/{no} {
+      allow read, update, delete: if owner();
+      allow create: if !exists(/databases/$(database)/documents/queue/$(no))
+        && existsAfter(/databases/$(database)/documents/queue/$(no))
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40
+        && request.resource.data.brief.size() <= 1500
+        && (request.resource.data.code == ''
+            || get(/databases/$(database)/documents/discounts/$(request.resource.data.code)).data.expiresAt
+               >= request.time.toMillis());
+    }
+  }
+}
